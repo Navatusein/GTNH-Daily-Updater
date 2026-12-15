@@ -27,7 +27,7 @@ func Run(ctx context.Context, opts Options) (*UpdateResult, error) {
 	var db *assets.AssetsDB
 	var mode string
 	if opts.Build != "" {
-		m, db, mode, err = fetchBuildData(ctx, state, opts.Build, opts.GithubToken)
+		m, db, mode, err = fetchBuildData(ctx, state, opts.Build, opts.GithubToken, opts.InstanceDir)
 	} else {
 		m, db, mode, err = resolveSharedData(ctx, state, opts.Shared)
 	}

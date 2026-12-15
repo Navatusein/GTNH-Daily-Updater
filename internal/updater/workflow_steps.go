@@ -132,15 +132,17 @@ func resolveSharedData(ctx context.Context, state *config.LocalState, shared *Sh
 	return m, db, mode, nil
 }
 
-// fetchBuildData loads the manifest of a pinned GTNH-Daily-Builds release.
-// Only daily builds are published there, so experimental instances are refused.
-func fetchBuildData(ctx context.Context, state *config.LocalState, build, token string) (*manifest.DailyManifest, *assets.AssetsDB, string, error) {
+// fetchBuildData loads the manifest of a pinned daily build. The manifest is
+// cached in the instance directory, so the pin keeps working after the build's
+// GTNH-Daily-Builds release is pruned. Only daily builds are published there,
+// so experimental instances are refused.
+func fetchBuildData(ctx context.Context, state *config.LocalState, build, token, instanceDir string) (*manifest.DailyManifest, *assets.AssetsDB, string, error) {
 	mode := resolveMode(state)
 	if mode != manifest.ModeDaily {
 		return nil, nil, "", fmt.Errorf("--build needs a daily instance, this one is %s", mode)
 	}
 	logging.Infof("Fetching manifest of daily build %s...\n", build)
-	m, err := manifest.FetchBuild(ctx, build, token)
+	m, err := manifest.FetchBuild(ctx, build, token, filepath.Join(instanceDir, manifest.BuildCacheDir))
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("fetching manifest: %w", err)
 	}

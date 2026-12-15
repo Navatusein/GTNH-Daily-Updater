@@ -141,6 +141,21 @@ gtnh-daily-updater --help
 gtnh-daily-updater <command> --help
 ```
 
+## Pinning a Daily Build
+
+`update --build <tag>` updates a daily instance to one specific build instead of the latest daily, so a server and its clients can stay on the same build:
+
+```bash
+gtnh-daily-updater update --instance-dir "/path/to/instance" --build "daily-2026-12-14+891"
+```
+
+Tags are the release tags of [GTNH-Daily-Builds](https://github.com/GTNewHorizons/GTNH-Daily-Builds/releases). That repository keeps only the most recent builds, so the build manifest is handled like this:
+
+- It is saved in `.gtnh-build-manifests/<tag>.json` in the instance directory and read from there on later runs.
+- When the release has been pruned, it is read from the DreamAssemblerXXL commit that recorded the build ("Upload daily changelog from daily … to N").
+
+Going back to an older build downgrades mods only; pack configs stay on the newer version.
+
 ## Excludes and Extra Mods
 
 Exclude manifest mods:

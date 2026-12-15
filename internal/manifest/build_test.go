@@ -7,8 +7,107 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 )
+
+// pointBuildURLsAt sends release, history and raw-file requests to a test server.
+func pointBuildURLsAt(t *testing.T, base string) {
+	t.Helper()
+	oldRelease, oldCommits, oldRaw := dailyBuildsReleaseURL, dailyHistoryCommitsURL, dailyHistoryRawURL
+	dailyBuildsReleaseURL = base + "/releases/tags/"
+	dailyHistoryCommitsURL = base + "/commits"
+	dailyHistoryRawURL = base + "/raw/"
+	t.Cleanup(func() {
+		dailyBuildsReleaseURL, dailyHistoryCommitsURL, dailyHistoryRawURL = oldRelease, oldCommits, oldRaw
+	})
+}
+
+const historyManifest = `{"version":"daily","last_updated":"2026-09-26T08:44:36","config":"2.9.0-nightly-2026-09-25",` +
+	`"github_mods":{"GT5-Unofficial":{"version":"5.09.54.185","side":"BOTH"}},"external_mods":{}}`
+
+// A pruned release falls back to the DreamAssemblerXXL commit of that build,
+// and the result is cached for the next run.
+func TestFetchBuildFromHistoryWhenReleasePruned(t *testing.T) {
+	const tag = "daily-2026-09-26+758"
+	var gotSince, gotUntil, gotPath string
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	mux.HandleFunc("/releases/tags/", http.NotFound)
+	mux.HandleFunc("/commits", func(w http.ResponseWriter, r *http.Request) {
+		gotSince, gotUntil, gotPath = r.URL.Query().Get("since"), r.URL.Query().Get("until"), r.URL.Query().Get("path")
+		fmt.Fprint(w, `[`+
+			`{"sha":"bbb","commit":{"message":"Upload daily changelog from daily 758 to 759"}},`+
+			`{"sha":"aaa","commit":{"message":"Upload daily changelog from daily 757 to 758\n\nbody"}},`+
+			`{"sha":"ccc","commit":{"message":"switch SOL to curse"}}]`)
+	})
+	mux.HandleFunc("/raw/aaa/releases/manifests/daily.json", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, historyManifest)
+	})
+	pointBuildURLsAt(t, srv.URL)
+
+	cacheDir := filepath.Join(t.TempDir(), BuildCacheDir)
+	m, err := FetchBuild(context.Background(), tag, "", cacheDir)
+	if err != nil {
+		t.Fatalf("FetchBuild: %v", err)
+	}
+	if m.Config != "2.9.0-nightly-2026-09-25" {
+		t.Errorf("Config = %q, want the manifest of the commit for build 758", m.Config)
+	}
+	if gotPath != "releases/manifests/daily.json" || gotSince != "2026-09-24T00:00:00Z" || gotUntil != "2026-09-29T00:00:00Z" {
+		t.Errorf("history query path=%q since=%q until=%q", gotPath, gotSince, gotUntil)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, tag+".json")); err != nil {
+		t.Errorf("manifest not cached: %v", err)
+	}
+}
+
+// A cached manifest is used without any network request.
+func TestFetchBuildUsesCache(t *testing.T) {
+	const tag = "daily-2026-09-26+758"
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s", r.URL)
+		http.NotFound(w, r)
+	})
+	pointBuildURLsAt(t, srv.URL)
+
+	cacheDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cacheDir, tag+".json"), []byte(historyManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := FetchBuild(context.Background(), tag, "", cacheDir)
+	if err != nil {
+		t.Fatalf("FetchBuild: %v", err)
+	}
+	if got := m.AllMods()["GT5-Unofficial"].Version; got != "5.09.54.185" {
+		t.Errorf("GT5-Unofficial version = %q", got)
+	}
+}
+
+// A build that is neither released nor in the history is an error.
+func TestFetchBuildPrunedAndNotInHistory(t *testing.T) {
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	mux.HandleFunc("/releases/tags/", http.NotFound)
+	mux.HandleFunc("/commits", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[{"sha":"bbb","commit":{"message":"Upload daily changelog from daily 758 to 759"}}]`)
+	})
+	pointBuildURLsAt(t, srv.URL)
+
+	cacheDir := t.TempDir()
+	if _, err := FetchBuild(context.Background(), "daily-2026-09-26+758", "", cacheDir); err == nil {
+		t.Fatal("expected an error")
+	}
+	if entries, _ := os.ReadDir(cacheDir); len(entries) != 0 {
+		t.Errorf("nothing should be cached, got %d entries", len(entries))
+	}
+}
 
 func TestBuildNumber(t *testing.T) {
 	t.Parallel()
@@ -87,7 +186,7 @@ func TestFetchBuild(t *testing.T) {
 	dailyBuildsReleaseURL = srv.URL + "/releases/tags/"
 	defer func() { dailyBuildsReleaseURL = old }()
 
-	m, err := FetchBuild(context.Background(), tag, "secret")
+	m, err := FetchBuild(context.Background(), tag, "secret", "")
 	if err != nil {
 		t.Fatalf("FetchBuild: %v", err)
 	}
@@ -117,12 +216,13 @@ func TestFetchBuildErrors(t *testing.T) {
 		fmt.Fprint(w, `{"tag_name":"x","assets":[{"name":"server.zip","browser_download_url":"x"}]}`)
 	})
 
-	old := dailyBuildsReleaseURL
-	dailyBuildsReleaseURL = srv.URL + "/releases/tags/"
-	defer func() { dailyBuildsReleaseURL = old }()
+	mux.HandleFunc("/commits", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[]`)
+	})
+	pointBuildURLsAt(t, srv.URL)
 
 	for _, tag := range []string{"no-number", "daily-2026-01-01+1", "daily-2026-01-02+2"} {
-		if _, err := FetchBuild(context.Background(), tag, ""); err == nil {
+		if _, err := FetchBuild(context.Background(), tag, "", ""); err == nil {
 			t.Errorf("FetchBuild(%q) expected error", tag)
 		}
 	}
