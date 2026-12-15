@@ -302,7 +302,7 @@ func TestDetectStaleJars(t *testing.T) {
 		"somemod-1.9.9.jar":                  true,
 	}
 
-	result := detectStaleJars(manifestMods, map[string]config.InstalledMod{}, diskJars, db)
+	result := detectStaleJars(manifestMods, map[string]config.InstalledMod{}, diskJars, db, nil)
 
 	if len(result) != 4 {
 		t.Fatalf("expected 4 stale jars, got %d: %+v", len(result), result)
@@ -341,13 +341,30 @@ func TestDetectStaleJarsNoDoubleClaim(t *testing.T) {
 		"zzz-mod-CUSTOM.jar": true,
 	}
 
-	result := detectStaleJars(manifestMods, map[string]config.InstalledMod{}, diskJars, db)
+	result := detectStaleJars(manifestMods, map[string]config.InstalledMod{}, diskJars, db, nil)
 	// Only zzz-mod (comes last alphabetically → first in reverse order) should match.
 	if _, ok := result["zzz-mod"]; !ok {
 		t.Errorf("expected zzz-mod to claim the jar")
 	}
 	if _, ok := result["aaa-mod"]; ok {
 		t.Errorf("aaa-mod should not have claimed an already-taken jar")
+	}
+}
+
+func TestDetectStaleJarsSkipsExcluded(t *testing.T) {
+	db := stubAssetsDB([]struct{ name, version, filename string }{
+		{"mymod", "1.0.0", "mymod-1.0.0.jar"},
+	})
+	manifestMods := map[string]manifest.ModInfo{
+		"mymod": {Version: "1.0.0", Side: "BOTH"},
+	}
+	diskJars := map[string]bool{
+		"mymod-CUSTOM.jar": true,
+	}
+
+	result := detectStaleJars(manifestMods, map[string]config.InstalledMod{}, diskJars, db, map[string]bool{"mymod": true})
+	if len(result) != 0 {
+		t.Errorf("expected excluded mod not to claim a custom jar, got %+v", result)
 	}
 }
 
@@ -366,7 +383,7 @@ func TestDetectStaleJarsAlreadyScanned(t *testing.T) {
 		"mymod": {Version: "1.0.0", Filename: "mymod-1.0.0.jar"},
 	}
 
-	result := detectStaleJars(manifestMods, scannedMods, diskJars, db)
+	result := detectStaleJars(manifestMods, scannedMods, diskJars, db, nil)
 	if len(result) != 0 {
 		t.Errorf("expected no stale jars when mod already scanned, got %+v", result)
 	}

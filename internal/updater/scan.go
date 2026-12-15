@@ -169,17 +169,25 @@ func matchesAny(patterns []*regexp.Regexp, s string) bool {
 // against unclaimed jars. Mods are processed in reverse alphabetical order so
 // that more-specific names (e.g. "BuildCraftCompat") claim their jars before
 // shorter prefix names (e.g. "buildcraft").
+//
+// Excluded mods are skipped: a jar that only looks like an excluded mod is the
+// user's own build replacing the pack version, so it must not be claimed (and
+// then removed as the excluded mod).
 func detectStaleJars(
 	manifestMods map[string]manifest.ModInfo,
 	scannedMods map[string]config.InstalledMod,
 	diskJars map[string]bool,
 	db *assets.AssetsDB,
+	excludeSet map[string]bool,
 ) map[string]config.InstalledMod {
 	result := make(map[string]config.InstalledMod)
 
 	// Collect manifest mods not yet accounted for in scannedMods.
 	var unresolved []string
 	for modName := range manifestMods {
+		if excludeSet[modName] {
+			continue
+		}
 		if _, found := scannedMods[modName]; !found {
 			unresolved = append(unresolved, modName)
 		}

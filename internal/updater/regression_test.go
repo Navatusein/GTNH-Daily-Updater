@@ -534,6 +534,80 @@ func TestRun_RemovesExcludedInstalledMod(t *testing.T) {
 	}
 }
 
+func TestRun_KeepsCustomBuildOfExcludedMod(t *testing.T) {
+	instanceDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(instanceDir, "mods"), 0o755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+	// A user build replacing the pack's TestMod: it matches TestMod's filename
+	// pattern but is not in the assets DB.
+	const customJar = "TestMod-1.0.0-custom.jar"
+	jarPath := filepath.Join(instanceDir, "mods", customJar)
+	if err := os.WriteFile(jarPath, []byte("jar"), 0o644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	state := &config.LocalState{
+		Side:          "client",
+		ManifestDate:  "2026-02-19",
+		ConfigVersion: "cfg-1",
+		Mods:          map[string]config.InstalledMod{},
+		ExcludeMods:   []string{"TestMod"},
+	}
+	if err := state.Save(instanceDir); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	server := newUpdaterMockServer(t, mockManifestAndAssets{
+		manifest: map[string]any{
+			"version":       "daily",
+			"last_version":  "daily-previous",
+			"last_updated":  "2026-02-20",
+			"config":        "cfg-1",
+			"github_mods":   map[string]any{"TestMod": map[string]any{"version": "1.1.0", "side": "BOTH"}},
+			"external_mods": map[string]any{},
+		},
+		assets: map[string]any{
+			"config": map[string]any{"versions": []any{}},
+			"mods": []any{
+				map[string]any{
+					"name":           "TestMod",
+					"latest_version": "1.1.0",
+					"source":         "https://example.test/mod",
+					"side":           "BOTH",
+					"versions": []any{
+						map[string]any{
+							"version_tag":          "1.1.0",
+							"filename":             "TestMod-1.1.0.jar",
+							"download_url":         "https://example.test/TestMod-1.1.0.jar",
+							"browser_download_url": "https://example.test/TestMod-1.1.0.jar",
+							"prerelease":           false,
+						},
+					},
+				},
+			},
+		},
+	})
+	defer server.Close()
+
+	restoreClient := rewriteDefaultHTTPClient(t, server)
+	defer restoreClient()
+
+	result, err := Run(context.Background(), Options{
+		InstanceDir: instanceDir,
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if result.Removed != 0 || result.Added != 0 || result.Updated != 0 {
+		t.Fatalf("unexpected summary: %+v", result)
+	}
+
+	if _, err := os.Stat(jarPath); err != nil {
+		t.Fatalf("custom build of excluded mod was removed, stat err=%v", err)
+	}
+}
+
 func TestRun_LatestOutOfAssetsDBIsNotRepeatedlyAdded(t *testing.T) {
 	instanceDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(instanceDir, "mods"), 0o755); err != nil {

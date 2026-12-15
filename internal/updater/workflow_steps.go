@@ -200,7 +200,12 @@ func refreshTrackedMods(state *config.LocalState, db *assets.AssetsDB, m *manife
 	// Detect stale jars: manifest mods still unresolved that have a renamed or
 	// custom-version jar on disk. Pattern-match their expected filename against
 	// unclaimed disk jars so removeOutdatedJars can delete them later.
-	maps.Copy(scannedMods, detectStaleJars(allManifestMods, scannedMods, diskFiles, db))
+	// Excluded mods are left out, so a custom build replacing one is kept.
+	excludeSet := make(map[string]bool, len(state.ExcludeMods))
+	for _, name := range state.ExcludeMods {
+		excludeSet[name] = true
+	}
+	maps.Copy(scannedMods, detectStaleJars(allManifestMods, scannedMods, diskFiles, db, excludeSet))
 
 	state.Mods = scannedMods
 	logging.Debugf("Verbose: scanned installed mods=%d\n", len(scannedMods))
