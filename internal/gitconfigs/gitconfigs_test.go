@@ -539,6 +539,63 @@ func TestResolveRemainingConflicts(t *testing.T) {
 	}
 }
 
+// A merge git refuses to start (here an unknown ref; in practice a blob that
+// cannot be fetched) must fail the update instead of committing an empty
+// "Update configs" commit that marks the pack version as applied.
+func TestMergePackVersionFailsWhenMergeNeverStarts(t *testing.T) {
+	if !IsGitAvailable() {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	dir := setupConflictRepo(t)
+
+	before, err := runGitOutput(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := mergePackVersion(ctx, dir, "no-such-tag", "Update configs to no-such-tag"); err == nil {
+		t.Fatal("expected an error for a merge that never started")
+	}
+
+	after, err := runGitOutput(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before != after {
+		t.Fatalf("HEAD moved from %s to %s; no commit should be made", strings.TrimSpace(before), strings.TrimSpace(after))
+	}
+}
+
+// The pack's quest files have paths longer than Windows' MAX_PATH; git must be
+// able to check them out.
+func TestRunGitHandlesLongPaths(t *testing.T) {
+	if !IsGitAvailable() {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	gitInit(t, dir)
+
+	long := filepath.Join(dir, "config", strings.Repeat("d", 100), strings.Repeat("e", 100), strings.Repeat("f", 100)+".json")
+	writeFile(t, long, "{}\n")
+	if err := runGit(ctx, dir, "add", "-A"); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if err := runGit(ctx, dir, "commit", "-m", "long path"); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "config")); err != nil {
+		t.Fatal(err)
+	}
+	if err := runGit(ctx, dir, "checkout", "--", "."); err != nil {
+		t.Fatalf("checkout of a long path failed: %v", err)
+	}
+	if _, err := os.Stat(long); err != nil {
+		t.Fatalf("long path not restored: %v", err)
+	}
+}
+
 func TestEnsureGitignoreCreatesAndAppends(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

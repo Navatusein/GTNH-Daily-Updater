@@ -223,6 +223,12 @@ func mergePackVersion(ctx context.Context, repoDir, ref, msg string) error {
 	logging.Debugf("Verbose: gitconfigs merging %s (pack wins on genuine conflicts)\n", ref)
 	mergeErr := runGit(ctx, repoDir, "merge", "--no-commit", "--no-ff", "-X", "theirs", ref)
 	if mergeErr != nil {
+		// A merge that stopped on conflicts leaves MERGE_HEAD. Without it the merge
+		// never started (e.g. a blob could not be fetched or a file could not be
+		// written), so committing now would record an empty update.
+		if _, err := runGitOutput(ctx, repoDir, "rev-parse", "-q", "--verify", "MERGE_HEAD"); err != nil {
+			return fmt.Errorf("merging config update: %w", mergeErr)
+		}
 		// `-X theirs` does not auto-resolve modify/delete conflicts. Apply the
 		// same pack-wins rule to those entries; if anything else is unmerged,
 		// surface the original error.

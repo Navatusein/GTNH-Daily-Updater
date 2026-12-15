@@ -14,11 +14,19 @@ func IsGitAvailable() bool {
 	return err == nil
 }
 
+// gitCommand builds a git command for dir. core.longpaths lets git on Windows
+// create the pack's quest files, whose paths exceed MAX_PATH; other systems
+// ignore it.
+func gitCommand(ctx context.Context, dir string, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.longpaths=true"}, args...)...)
+	cmd.Dir = dir
+	return cmd
+}
+
 // runGit runs a git command in the given working directory.
 func runGit(ctx context.Context, dir string, args ...string) error {
 	logging.Debugf("git %v (dir=%s)\n", args, dir)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd := gitCommand(ctx, dir, args)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -32,8 +40,7 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 // runGitOutput runs a git command and returns its combined stdout+stderr.
 func runGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	logging.Debugf("git %v (dir=%s)\n", args, dir)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd := gitCommand(ctx, dir, args)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
